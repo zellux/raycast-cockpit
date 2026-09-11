@@ -143,7 +143,9 @@ export default function Dashboard() {
       accent: uptime ? accents.blue : accents.neutral,
     });
   }
-  if (preferences.showBattery) {
+  // Desktop Macs have no battery at all, so a permanently unavailable card is
+  // noise rather than information. Every other module is expected to report.
+  if (preferences.showBattery && !snapshot?.errors.battery) {
     const battery = snapshot?.battery;
     systemCards.push({
       icon: "battery",
@@ -188,59 +190,63 @@ export default function Dashboard() {
 
   const codexQuotaCards: QuotaMetricCard[] = !preferences.showCodex
     ? []
-    : snapshot?.codex
-      ? snapshot.codex.limits
-          .filter((limit) => preferences.showSpark || !isSparkLimit(limit.id, limit.name))
-          .flatMap((limit) =>
-            [
-              { kind: "primary", window: limit.primary },
-              { kind: "secondary", window: limit.secondary },
-            ]
-              .filter((entry) => entry.window != null)
-              .map(({ kind, window }) => {
-                const remaining = remainingPercent(window!);
-                const windowName = formatWindowName(window!.windowDurationMins).replace(/ window$/i, "");
-                return {
-                  id: `${limit.id}-${kind}`,
-                  label: `${shortProviderName(limit.name)} · ${windowName}`,
-                  percent: remaining,
-                  reset: `Resets in ${formatResetTime(window!.resetsAt).split(" · ")[0]}`,
-                  accent: usageAccent(remaining, true),
-                };
-              }),
-          )
-      : [
-          {
-            id: "pending",
-            label: "Codex usage",
-            percent: null,
-            reset: pendingDetail(snapshot, "codex"),
-            accent: accents.neutral,
-          },
-        ];
+    : snapshot?.errors.codex
+      ? []
+      : snapshot?.codex
+        ? snapshot.codex.limits
+            .filter((limit) => preferences.showSpark || !isSparkLimit(limit.id, limit.name))
+            .flatMap((limit) =>
+              [
+                { kind: "primary", window: limit.primary },
+                { kind: "secondary", window: limit.secondary },
+              ]
+                .filter((entry) => entry.window != null)
+                .map(({ kind, window }) => {
+                  const remaining = remainingPercent(window!);
+                  const windowName = formatWindowName(window!.windowDurationMins).replace(/ window$/i, "");
+                  return {
+                    id: `${limit.id}-${kind}`,
+                    label: `${shortProviderName(limit.name)} · ${windowName}`,
+                    percent: remaining,
+                    reset: `Resets in ${formatResetTime(window!.resetsAt).split(" · ")[0]}`,
+                    accent: usageAccent(remaining, true),
+                  };
+                }),
+            )
+        : [
+            {
+              id: "pending",
+              label: "Codex usage",
+              percent: null,
+              reset: pendingDetail(snapshot, "codex"),
+              accent: accents.neutral,
+            },
+          ];
 
   const claudeQuotaCards: QuotaMetricCard[] = !preferences.showClaude
     ? []
-    : snapshot?.claude
-      ? snapshot.claude.windows.map((window) => {
-          const remaining = clampPercent(100 - window.usedPercent);
-          return {
-            id: `claude-${window.id}`,
-            label: `Claude · ${window.name}`,
-            percent: remaining,
-            reset: formatAge(snapshot.claude!.updatedAt),
-            accent: usageAccent(remaining, true),
-          };
-        })
-      : [
-          {
-            id: "claude-pending",
-            label: "Claude usage",
-            percent: null,
-            reset: pendingDetail(snapshot, "claude"),
-            accent: accents.neutral,
-          },
-        ];
+    : snapshot?.errors.claude
+      ? []
+      : snapshot?.claude
+        ? snapshot.claude.windows.map((window) => {
+            const remaining = clampPercent(100 - window.usedPercent);
+            return {
+              id: `claude-${window.id}`,
+              label: `Claude · ${window.name}`,
+              percent: remaining,
+              reset: formatAge(snapshot.claude!.updatedAt),
+              accent: usageAccent(remaining, true),
+            };
+          })
+        : [
+            {
+              id: "claude-pending",
+              label: "Claude usage",
+              percent: null,
+              reset: pendingDetail(snapshot, "claude"),
+              accent: accents.neutral,
+            },
+          ];
 
   const quotaCards = [...codexQuotaCards, ...claudeQuotaCards];
 
