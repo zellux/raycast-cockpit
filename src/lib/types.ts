@@ -64,10 +64,12 @@ export interface ClaudeUsageWindow {
   id: "five-hour" | "weekly";
   name: string;
   usedPercent: number;
+  resetsAt?: number | null;
 }
 
 export interface ClaudeMetric {
   updatedAt: number;
+  source: "api" | "file";
   windows: ClaudeUsageWindow[];
 }
 

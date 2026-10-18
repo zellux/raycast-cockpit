@@ -234,7 +234,10 @@ export default function Dashboard() {
               id: `claude-${window.id}`,
               label: `Claude · ${window.name}`,
               percent: remaining,
-              reset: formatAge(snapshot.claude!.updatedAt),
+              reset:
+                window.resetsAt != null
+                  ? `Resets in ${formatResetTime(window.resetsAt).split(" · ")[0]}`
+                  : formatAge(snapshot.claude!.updatedAt),
               accent: usageAccent(remaining, true),
             };
           })

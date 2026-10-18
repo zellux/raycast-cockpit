@@ -35,11 +35,11 @@ export function useStatusSnapshot() {
   const networkHistoryRef = useRef<NetworkHistory>({ download: [], upload: [] });
 
   const refresh = useCallback(
-    async (forceCodex = false) => {
+    async (force = false) => {
       if (running.current) return;
       running.current = true;
       try {
-        const nextSnapshot = await collectSnapshot(modulePreferences, forceCodex);
+        const nextSnapshot = await collectSnapshot(modulePreferences, force);
         if (nextSnapshot.network?.ready) {
           const history =
             networkHistoryRef.current.interfaceName === nextSnapshot.network.interfaceName

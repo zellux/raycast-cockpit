@@ -19,12 +19,19 @@ import type {
   StatusSnapshot,
   UptimeMetric,
 } from "./types";
+import { getClaudeAccessToken } from "./claude-auth";
 import { clampPercent } from "./format";
 
 const execFileAsync = promisify(execFile);
 const NETWORK_SAMPLE_KEY = "cockpit.network-sample.v1";
 const CODEX_CACHE_KEY = "cockpit.codex-cache.v1";
 const CODEX_CACHE_MS = 60_000;
+const CLAUDE_CACHE_KEY = "cockpit.claude-cache.v1";
+const CLAUDE_CACHE_MS = 60_000;
+// After the keychain or usage API fails, read the local file for a while instead of
+// retrying (and possibly re-prompting for keychain access) on every refresh.
+const CLAUDE_API_BACKOFF_MS = 5 * 60_000;
+const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 
 interface NetworkSample {
   interfaceName: string;
@@ -67,6 +74,21 @@ interface RawClaudeUsageSample {
 
 interface RawClaudeUsageHistory {
   samples?: RawClaudeUsageSample[];
+}
+
+interface RawClaudeApiWindow {
+  utilization?: number | null;
+  resets_at?: string | null;
+}
+
+interface RawClaudeApiUsage {
+  five_hour?: RawClaudeApiWindow | null;
+  seven_day?: RawClaudeApiWindow | null;
+}
+
+interface CachedClaude {
+  timestamp: number;
+  metric: ClaudeMetric;
 }
 
 async function run(file: string, args: string[], timeout = 5_000): Promise<string> {
@@ -363,7 +385,43 @@ function expandHomePath(filePath: string): string {
   return filePath;
 }
 
-export async function collectClaude(usagePath: string): Promise<ClaudeMetric> {
+function normalizeClaudeApiWindow(
+  id: ClaudeMetric["windows"][number]["id"],
+  name: string,
+  raw: RawClaudeApiWindow | null | undefined,
+): ClaudeMetric["windows"][number] | null {
+  if (!raw || !Number.isFinite(raw.utilization)) return null;
+  const resetsAtMs = raw.resets_at ? Date.parse(raw.resets_at) : NaN;
+  return {
+    id,
+    name,
+    usedPercent: clampPercent(raw.utilization!),
+    resetsAt: Number.isFinite(resetsAtMs) ? Math.floor(resetsAtMs / 1000) : null,
+  };
+}
+
+async function fetchClaudeUsage(token: string): Promise<Response> {
+  return await fetch(CLAUDE_USAGE_URL, {
+    headers: { Authorization: `Bearer ${token}`, "anthropic-beta": "oauth-2025-04-20" },
+    signal: AbortSignal.timeout(10_000),
+  });
+}
+
+async function requestClaudeUsage(): Promise<ClaudeMetric> {
+  let response = await fetchClaudeUsage(await getClaudeAccessToken());
+  // The token can be revoked before its expiry, e.g. when Claude Code logs in again.
+  if (response.status === 401) response = await fetchClaudeUsage(await getClaudeAccessToken(true));
+  if (!response.ok) throw new Error(`Claude usage request failed with status ${response.status}`);
+  const usage = (await response.json()) as RawClaudeApiUsage;
+  const windows = [
+    normalizeClaudeApiWindow("five-hour", "5-hour", usage.five_hour),
+    normalizeClaudeApiWindow("weekly", "Weekly", usage.seven_day),
+  ].filter((window) => window != null);
+  if (windows.length === 0) throw new Error("Claude usage response has no rate-limit windows");
+  return { updatedAt: Date.now(), source: "api", windows };
+}
+
+async function readClaudeUsageFile(usagePath: string): Promise<ClaudeMetric> {
   const raw = JSON.parse(await readFile(expandHomePath(usagePath), "utf8")) as RawClaudeUsageHistory;
   const sample = raw.samples
     ?.filter((candidate) => Number.isFinite(candidate.t) && candidate.u)
@@ -380,7 +438,37 @@ export async function collectClaude(usagePath: string): Promise<ClaudeMetric> {
   }
   if (windows.length === 0) throw new Error("Claude usage sample has no rate-limit windows");
 
-  return { updatedAt: sample.t, windows };
+  return { updatedAt: sample.t, source: "file", windows };
+}
+
+let claudeApiFailedAt = 0;
+
+export async function collectClaude(usagePath: string, force = false): Promise<ClaudeMetric> {
+  const cachedText = await LocalStorage.getItem<string>(CLAUDE_CACHE_KEY);
+  if (!force && cachedText) {
+    try {
+      const cached = JSON.parse(cachedText) as CachedClaude;
+      if (cached.metric.source === "api" && Date.now() - cached.timestamp < CLAUDE_CACHE_MS) return cached.metric;
+    } catch {
+      // Replace malformed or stale cache below.
+    }
+  }
+
+  if (force || Date.now() - claudeApiFailedAt >= CLAUDE_API_BACKOFF_MS) {
+    try {
+      const metric = await requestClaudeUsage();
+      claudeApiFailedAt = 0;
+      await LocalStorage.setItem(
+        CLAUDE_CACHE_KEY,
+        JSON.stringify({ timestamp: Date.now(), metric } satisfies CachedClaude),
+      );
+      return metric;
+    } catch {
+      claudeApiFailedAt = Date.now();
+    }
+  }
+
+  return await readClaudeUsageFile(usagePath);
 }
 
 async function capture<T>(
@@ -398,7 +486,7 @@ async function capture<T>(
   }
 }
 
-export async function collectSnapshot(preferences: ModulePreferences, forceCodex = false): Promise<StatusSnapshot> {
+export async function collectSnapshot(preferences: ModulePreferences, force = false): Promise<StatusSnapshot> {
   const snapshot: StatusSnapshot = { updatedAt: Date.now(), errors: {} };
   await Promise.all([
     capture("cpu", preferences.showCpu, collectCpu, (value) => (snapshot.cpu = value), snapshot.errors),
@@ -422,14 +510,14 @@ export async function collectSnapshot(preferences: ModulePreferences, forceCodex
     capture(
       "codex",
       preferences.showCodex,
-      () => collectCodex(preferences.codexPath, forceCodex),
+      () => collectCodex(preferences.codexPath, force),
       (value) => (snapshot.codex = value),
       snapshot.errors,
     ),
     capture(
       "claude",
       preferences.showClaude,
-      () => collectClaude(preferences.claudeUsagePath),
+      () => collectClaude(preferences.claudeUsagePath, force),
       (value) => (snapshot.claude = value),
       snapshot.errors,
     ),
