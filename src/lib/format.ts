@@ -39,6 +39,23 @@ export function remainingPercent(window: RateLimitWindow): number {
   return clampPercent(100 - window.usedPercent);
 }
 
+// How far usage is from an even burn rate across the window, in percentage points.
+// Positive means less was used than the elapsed share of the window, negative means more.
+export function paceDelta(usedPercent: number, resetsAt: number | null | undefined, windowMins: number | null) {
+  if (!resetsAt || !windowMins) return null;
+  const windowMs = windowMins * 60_000;
+  const elapsedMs = windowMs - (resetsAt * 1000 - Date.now());
+  if (elapsedMs < 0 || elapsedMs > windowMs) return null;
+  const expectedPercent = (elapsedMs / windowMs) * 100;
+  return { expectedPercent, delta: expectedPercent - usedPercent };
+}
+
+export function formatPace(delta: number): string {
+  const points = Math.round(Math.abs(delta));
+  if (points < 3) return "On pace";
+  return delta > 0 ? `${points}% under pace` : `${points}% over pace`;
+}
+
 export function formatWindowName(minutes: number | null): string {
   if (!minutes) return "Usage window";
   if (minutes <= 300) return `${Math.round(minutes / 60)}-hour window`;

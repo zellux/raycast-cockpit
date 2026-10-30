@@ -49,6 +49,12 @@ export interface QuotaMetricCard {
   percent: number | null;
   reset: string;
   accent: string;
+  pace?: {
+    // Remaining percent an even burn rate would leave at this point in the window.
+    remainingPercent: number;
+    label: string;
+    accent: string;
+  };
 }
 
 function escapeXml(value: string): string {
@@ -71,6 +77,10 @@ function svgFrame(content: string): string {
       ${content}
     </svg>
   `;
+}
+
+export function paceAccent(delta: number): string {
+  return delta > -3 ? accents.green : delta > -15 ? accents.orange : accents.red;
 }
 
 export function usageAccent(percent: number, inverted = false): string {
@@ -137,6 +147,12 @@ export function quotaMetricCard(card: QuotaMetricCard): string {
     normalized == null
       ? ""
       : `<rect x="28" y="83" width="${progressWidth}" height="9" rx="4.5" fill="${card.accent}"/>`;
+  const paceX = card.pace ? 28 + (Math.max(0, Math.min(100, card.pace.remainingPercent)) / 100) * 264 : 0;
+  const pace = card.pace
+    ? `<rect x="${paceX - 1.5}" y="76" width="3" height="23" rx="1.5" fill="${palette.primary}"/>
+    <text x="28" y="124" fill="${card.pace.accent}" font-family="-apple-system, BlinkMacSystemFont, sans-serif"
+      font-size="20" font-weight="600">${escapeXml(card.pace.label)}</text>`
+    : "";
 
   return svgFrame(`
     <text x="28" y="47" fill="${palette.primary}" font-family="-apple-system, BlinkMacSystemFont, sans-serif"
@@ -146,7 +162,8 @@ export function quotaMetricCard(card: QuotaMetricCard): string {
       font-variant-numeric="tabular-nums" font-feature-settings="'tnum' 1, 'kern' 1" letter-spacing="-.4">${normalized == null ? "—" : `${normalized}%`}</text>
     <rect x="28" y="83" width="264" height="9" rx="4.5" fill="${palette.track}"/>
     ${progress}
-    <text x="28" y="147" fill="${palette.secondary}" font-family="-apple-system, BlinkMacSystemFont, sans-serif"
+    ${pace}
+    <text x="28" y="${card.pace ? 152 : 147}" fill="${palette.secondary}" font-family="-apple-system, BlinkMacSystemFont, sans-serif"
       font-size="22" font-weight="500">${escapeXml(card.reset)}</text>
   `);
 }

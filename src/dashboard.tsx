@@ -3,6 +3,7 @@ import {
   accents,
   networkMetricCard,
   type NetworkMetricCard,
+  paceAccent,
   quotaMetricCard,
   type QuotaMetricCard,
   type RingMetricCard,
@@ -14,15 +15,29 @@ import {
   formatBytes,
   formatAge,
   formatDuration,
+  formatPace,
   formatRate,
   formatResetTime,
   formatWindowName,
+  paceDelta,
   remainingPercent,
 } from "./lib/format";
 import { useCardImage } from "./lib/use-card-image";
 import { useStatusSnapshot } from "./lib/use-status";
 import type { ModuleKey, StatusSnapshot } from "./lib/types";
 import type { ReactNode } from "react";
+
+const claudeWindowMins = { "five-hour": 300, weekly: 10080 } as const;
+
+function quotaPace(usedPercent: number, resetsAt: number | null | undefined, windowMins: number | null) {
+  const pace = paceDelta(usedPercent, resetsAt, windowMins);
+  if (!pace) return undefined;
+  return {
+    remainingPercent: 100 - pace.expectedPercent,
+    label: formatPace(pace.delta),
+    accent: paceAccent(pace.delta),
+  };
+}
 
 function shortProviderName(provider: string): string {
   return provider.replace(/^GPT-[^-]+-Codex-/i, "");
@@ -210,6 +225,7 @@ export default function Dashboard() {
                     percent: remaining,
                     reset: `Resets in ${formatResetTime(window!.resetsAt).split(" · ")[0]}`,
                     accent: usageAccent(remaining, true),
+                    pace: quotaPace(window!.usedPercent, window!.resetsAt, window!.windowDurationMins),
                   };
                 }),
             )
@@ -239,6 +255,7 @@ export default function Dashboard() {
                   ? `Resets in ${formatResetTime(window.resetsAt).split(" · ")[0]}`
                   : formatAge(snapshot.claude!.updatedAt),
               accent: usageAccent(remaining, true),
+              pace: quotaPace(window.usedPercent, window.resetsAt, claudeWindowMins[window.id]),
             };
           })
         : [
@@ -340,9 +357,14 @@ export default function Dashboard() {
               tooltip={
                 card.percent == null
                   ? `${card.label}: ${card.reset}`
-                  : `${card.label}: ${card.percent}% · ${card.reset}`
+                  : `${card.label}: ${card.percent}% · ${card.pace ? `${card.pace.label} · ` : ""}${card.reset}`
               }
-              keywords={[card.label, card.percent == null ? "loading" : `${card.percent}%`, card.reset]}
+              keywords={[
+                card.label,
+                card.percent == null ? "loading" : `${card.percent}%`,
+                ...(card.pace ? [card.pace.label] : []),
+                card.reset,
+              ]}
               actions={actions}
             />
           ))}

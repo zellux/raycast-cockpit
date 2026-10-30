@@ -7,4 +7,5 @@
 - Battery percentage, state, and time remaining
 - Codex rate-limit windows read from the signed-in Codex CLI, resolved via `PATH` (including Homebrew, `/usr/local/bin`, and `~/.local/bin` installs) or a configured path
 - Claude five-hour and weekly usage read from Claude Desktop's local history
+- Pace check on each quota card: a marker for where an even burn rate would be and how far over or under it usage is
 - Per-module visibility toggles, a configurable refresh interval, and byte/bit network units
