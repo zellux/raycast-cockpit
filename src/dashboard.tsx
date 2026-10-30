@@ -30,6 +30,8 @@ import type { ReactNode } from "react";
 const claudeWindowMins = { "five-hour": 300, weekly: 10080 } as const;
 
 function quotaPace(usedPercent: number, resetsAt: number | null | undefined, windowMins: number | null) {
+  // Pacing only matters for the weekly window; short windows reset too often to plan around.
+  if (formatWindowName(windowMins) !== "Weekly window") return undefined;
   const pace = paceDelta(usedPercent, resetsAt, windowMins);
   if (!pace) return undefined;
   return {
