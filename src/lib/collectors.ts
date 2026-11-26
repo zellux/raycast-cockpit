@@ -11,6 +11,8 @@ import type {
   CodexMetric,
   CpuMetric,
   DiskMetric,
+  GeminiMetric,
+  GeminiUsageWindow,
   MemoryMetric,
   ModuleKey,
   ModulePreferences,
@@ -32,6 +34,9 @@ const CLAUDE_CACHE_MS = 60_000;
 // retrying (and possibly re-prompting for keychain access) on every refresh.
 const CLAUDE_API_BACKOFF_MS = 5 * 60_000;
 const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
+const GEMINI_CACHE_KEY = "cockpit.gemini-cache.v1";
+const GEMINI_CACHE_MS = 60_000;
+const GEMINI_BACKOFF_MS = 5 * 60_000;
 
 interface NetworkSample {
   interfaceName: string;
@@ -89,6 +94,34 @@ interface RawClaudeApiUsage {
 interface CachedClaude {
   timestamp: number;
   metric: ClaudeMetric;
+}
+
+interface RawAgyQuotaBucket {
+  id?: string | null;
+  name?: string | null;
+  window?: string | null;
+  remaining_fraction?: number | null;
+  reset_time?: string | null;
+}
+
+interface RawAgyQuotaGroup {
+  name?: string | null;
+  buckets?: RawAgyQuotaBucket[] | null;
+}
+
+interface RawAgyUsageOutput {
+  status?: string | null;
+  command?: {
+    name?: string | null;
+    data?: {
+      groups?: RawAgyQuotaGroup[] | null;
+    } | null;
+  } | null;
+}
+
+interface CachedGemini {
+  timestamp: number;
+  metric: GeminiMetric;
 }
 
 async function run(file: string, args: string[], timeout = 5_000): Promise<string> {
@@ -471,6 +504,141 @@ export async function collectClaude(usagePath: string, force = false): Promise<C
   return await readClaudeUsageFile(usagePath);
 }
 
+function resolveAgyCommand(agyPath: string): string {
+  const configured = agyPath.trim();
+  if (!configured) return "agy";
+  return expandHomePath(configured);
+}
+
+function parseAgyWindow(bucket: RawAgyQuotaBucket): GeminiUsageWindow | null {
+  if (typeof bucket.remaining_fraction !== "number" || !Number.isFinite(bucket.remaining_fraction)) return null;
+  const remainingFraction = Math.min(1, Math.max(0, bucket.remaining_fraction));
+  const rawWindow = (bucket.window ?? "").toLowerCase();
+  const rawName = (bucket.name ?? "").toLowerCase();
+
+  let id = bucket.id?.trim() || rawWindow || "window";
+  let name = bucket.name?.trim() || "Usage";
+  let windowDurationMins: number | null = null;
+
+  if (rawWindow === "5h" || rawName.includes("five hour") || rawName.includes("5-hour")) {
+    id = "five-hour";
+    name = "5-hour";
+    windowDurationMins = 300;
+  } else if (rawWindow === "weekly" || rawName.includes("weekly")) {
+    id = "weekly";
+    name = "Weekly";
+    windowDurationMins = 10080;
+  } else if (rawWindow === "daily" || rawName.includes("daily")) {
+    id = "daily";
+    name = "Daily";
+    windowDurationMins = 1440;
+  }
+
+  const resetMs = bucket.reset_time ? Date.parse(bucket.reset_time) : NaN;
+  // Unused buckets report the Unix epoch (1970-01-01T00:00:00Z) as reset_time.
+  const resetsAt = Number.isFinite(resetMs) && resetMs > 0 ? Math.floor(resetMs / 1000) : null;
+
+  return {
+    id,
+    name,
+    usedPercent: clampPercent((1 - remainingFraction) * 100),
+    windowDurationMins,
+    resetsAt,
+  };
+}
+
+function parseAgyJson(stdout: string): RawAgyUsageOutput {
+  const trimmed = stdout.trim();
+  try {
+    return JSON.parse(trimmed) as RawAgyUsageOutput;
+  } catch {
+    const lines = trimmed.split("\n").reverse();
+    for (const line of lines) {
+      if (!line.trim().startsWith("{")) continue;
+      try {
+        return JSON.parse(line) as RawAgyUsageOutput;
+      } catch {
+        // Keep scanning for the JSON payload line.
+      }
+    }
+    throw new Error("Could not parse Antigravity CLI usage output");
+  }
+}
+
+function normalizeAgyUsage(output: RawAgyUsageOutput): GeminiMetric {
+  const groups = output.command?.data?.groups ?? [];
+  const geminiGroup = groups.find(
+    (group) =>
+      /gemini/i.test(group.name ?? "") || (group.buckets ?? []).some((bucket) => /^gemini-/i.test(bucket.id ?? "")),
+  );
+  if (!geminiGroup) throw new Error("Antigravity CLI returned no Gemini quota group");
+
+  const windows = (geminiGroup.buckets ?? [])
+    .map(parseAgyWindow)
+    .filter((window): window is GeminiUsageWindow => window != null);
+  if (windows.length === 0) throw new Error("Antigravity CLI returned no Gemini quota windows");
+
+  windows.sort((a, b) => (a.windowDurationMins ?? Infinity) - (b.windowDurationMins ?? Infinity));
+  return { updatedAt: Date.now(), windows };
+}
+
+async function requestGeminiQuota(agyPath: string): Promise<GeminiMetric> {
+  const command = resolveAgyCommand(agyPath);
+  let stdout: string;
+  try {
+    ({ stdout } = await execFileAsync(command, ["-p", "/usage", "--output-format", "json"], {
+      encoding: "utf8",
+      timeout: 25_000,
+      maxBuffer: 1024 * 1024,
+      env: {
+        ...process.env,
+        PATH: `/opt/homebrew/bin:/usr/local/bin:${join(homedir(), ".local/bin")}:${process.env.PATH ?? ""}`,
+      },
+    }));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new Error(`Antigravity CLI not found at "${command}". Set the Antigravity CLI Path in extension settings.`);
+    }
+    throw error;
+  }
+
+  return normalizeAgyUsage(parseAgyJson(stdout));
+}
+
+let geminiFailedAt = 0;
+let geminiLastError: Error | undefined;
+
+export async function collectGemini(agyPath: string, force = false): Promise<GeminiMetric> {
+  const cachedText = await LocalStorage.getItem<string>(GEMINI_CACHE_KEY);
+  if (!force && cachedText) {
+    try {
+      const cached = JSON.parse(cachedText) as CachedGemini;
+      if (Date.now() - cached.timestamp < GEMINI_CACHE_MS) return cached.metric;
+    } catch {
+      // Replace malformed or stale cache below.
+    }
+  }
+
+  if (!force && geminiLastError && Date.now() - geminiFailedAt < GEMINI_BACKOFF_MS) {
+    throw geminiLastError;
+  }
+
+  try {
+    const metric = await requestGeminiQuota(agyPath);
+    geminiFailedAt = 0;
+    geminiLastError = undefined;
+    await LocalStorage.setItem(
+      GEMINI_CACHE_KEY,
+      JSON.stringify({ timestamp: Date.now(), metric } satisfies CachedGemini),
+    );
+    return metric;
+  } catch (error) {
+    geminiFailedAt = Date.now();
+    geminiLastError = error instanceof Error ? error : new Error(String(error));
+    throw geminiLastError;
+  }
+}
+
 async function capture<T>(
   key: ModuleKey,
   enabled: boolean,
@@ -519,6 +687,13 @@ export async function collectSnapshot(preferences: ModulePreferences, force = fa
       preferences.showClaude,
       () => collectClaude(preferences.claudeUsagePath, force),
       (value) => (snapshot.claude = value),
+      snapshot.errors,
+    ),
+    capture(
+      "gemini",
+      preferences.showGemini,
+      () => collectGemini(preferences.agyPath, force),
+      (value) => (snapshot.gemini = value),
       snapshot.errors,
     ),
   ]);

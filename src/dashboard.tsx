@@ -270,7 +270,36 @@ export default function Dashboard() {
             },
           ];
 
-  const quotaCards = [...codexQuotaCards, ...claudeQuotaCards];
+  const geminiQuotaCards: QuotaMetricCard[] = !preferences.showGemini
+    ? []
+    : snapshot?.errors.gemini
+      ? []
+      : snapshot?.gemini
+        ? snapshot.gemini.windows.map((window) => {
+            const remaining = clampPercent(100 - window.usedPercent);
+            return {
+              id: `gemini-${window.id}`,
+              label: `Gemini · ${window.name}`,
+              percent: remaining,
+              reset:
+                window.resetsAt != null
+                  ? `Resets in ${formatResetTime(window.resetsAt).split(" · ")[0]}`
+                  : formatAge(snapshot.gemini!.updatedAt),
+              accent: usageAccent(remaining, true),
+              pace: quotaPace(window.usedPercent, window.resetsAt, window.windowDurationMins),
+            };
+          })
+        : [
+            {
+              id: "gemini-pending",
+              label: "Gemini usage",
+              percent: null,
+              reset: pendingDetail(snapshot, "gemini"),
+              accent: accents.neutral,
+            },
+          ];
+
+  const quotaCards = [...codexQuotaCards, ...claudeQuotaCards, ...geminiQuotaCards];
 
   const networkSubtitle = snapshot?.network ? `${snapshot.network.interfaceName} · 30s` : "30s";
   const loadedQuotaCount = quotaCards.filter((card) => card.percent != null).length;

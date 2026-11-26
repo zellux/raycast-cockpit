@@ -21,11 +21,13 @@ export function useStatusSnapshot() {
       showCodex: preferences.showCodex,
       showSpark: preferences.showSpark,
       showClaude: preferences.showClaude,
+      showGemini: preferences.showGemini,
       networkUnits: preferences.networkUnits,
       diskVolume: preferences.diskVolume,
       networkInterface: preferences.networkInterface,
       codexPath: preferences.codexPath,
       claudeUsagePath: preferences.claudeUsagePath,
+      agyPath: preferences.agyPath,
     }),
     [preferences],
   );

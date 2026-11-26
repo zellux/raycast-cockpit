@@ -1,4 +1,4 @@
-export type ModuleKey = "cpu" | "memory" | "disk" | "uptime" | "network" | "battery" | "codex" | "claude";
+export type ModuleKey = "cpu" | "memory" | "disk" | "uptime" | "network" | "battery" | "codex" | "claude" | "gemini";
 
 export interface CpuMetric {
   percent: number;
@@ -73,6 +73,19 @@ export interface ClaudeMetric {
   windows: ClaudeUsageWindow[];
 }
 
+export interface GeminiUsageWindow {
+  id: string;
+  name: string;
+  usedPercent: number;
+  windowDurationMins: number | null;
+  resetsAt?: number | null;
+}
+
+export interface GeminiMetric {
+  updatedAt: number;
+  windows: GeminiUsageWindow[];
+}
+
 export interface StatusSnapshot {
   updatedAt: number;
   cpu?: CpuMetric;
@@ -83,6 +96,7 @@ export interface StatusSnapshot {
   battery?: BatteryMetric;
   codex?: CodexMetric;
   claude?: ClaudeMetric;
+  gemini?: GeminiMetric;
   errors: Partial<Record<ModuleKey, string>>;
 }
 
@@ -96,9 +110,11 @@ export interface ModulePreferences {
   showCodex: boolean;
   showSpark: boolean;
   showClaude: boolean;
+  showGemini: boolean;
   networkUnits: "bytes" | "bits";
   diskVolume: string;
   networkInterface: string;
   codexPath: string;
   claudeUsagePath: string;
+  agyPath: string;
 }

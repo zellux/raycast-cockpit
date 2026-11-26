@@ -24,8 +24,10 @@ type ExtensionPreferences = {
   "showCodex": boolean,
   /** Codex Spark - Include Spark rate-limit windows alongside the other Codex windows. */
   "showSpark": boolean,
-  /** Claude - Include remaining Claude five-hour and weekly usage from Claude Desktop. */
+  /** Claude - Include remaining Claude five-hour and weekly usage from Claude Code or Claude Desktop. */
   "showClaude": boolean,
+  /** Gemini - Include remaining Gemini five-hour and weekly usage from the signed-in Antigravity CLI. */
+  "showGemini": boolean,
   /** Dashboard Refresh - How often live metric cards update. Manual refresh updates them immediately. */
   "dashboardRefreshSeconds": "2" | "5" | "10" | "30",
   /** Network Units - Display network throughput as bytes or bits per second. */
@@ -37,7 +39,9 @@ type ExtensionPreferences = {
   /** Codex CLI Path - Codex CLI executable. A bare name is resolved from PATH; use an absolute path to pin a specific install. */
   "codexPath": string,
   /** Claude Usage File - Path to Claude Desktop's local plan usage history file. */
-  "claudeUsagePath": string
+  "claudeUsagePath": string,
+  /** Antigravity CLI Path - Antigravity CLI executable. A bare name is resolved from PATH; use an absolute path to pin a specific install. */
+  "agyPath": string
 }
 
 /** Preferences accessible in all the extension's commands */

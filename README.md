@@ -1,6 +1,6 @@
 # Cockpit
 
-An instrument panel for your Mac, in Raycast: system vitals next to how much Codex and Claude usage you have left.
+An instrument panel for your Mac, in Raycast: system vitals next to how much Codex, Claude, and Gemini usage you have left.
 
 ![Cockpit](media/cockpit.png)
 
@@ -13,7 +13,8 @@ An instrument panel for your Mac, in Raycast: system vitals next to how much Cod
 - Current upload and download speed on the default network interface
 - Battery percentage, state, and time remaining
 - Codex / GPT rate-limit windows, remaining percentage, and reset time
-- Claude five-hour and weekly remaining usage from Claude Desktop's local history
+- Claude five-hour and weekly remaining usage from Claude Code or Claude Desktop
+- Gemini five-hour and weekly remaining usage from the signed-in Antigravity CLI
 
 Every module can be enabled or disabled independently in Raycast's extension settings.
 
@@ -29,6 +30,7 @@ Requirements:
 - Raycast
 - Node.js 22 or newer, to build
 - Codex CLI signed in, if the Codex module is enabled
+- Antigravity CLI (`agy`) signed in, if the Gemini module is enabled
 
 ```bash
 git clone https://github.com/zellux/raycast-cockpit.git
@@ -60,6 +62,7 @@ Open Raycast Settings → Extensions → Cockpit. Available settings include:
 - The volume reported by the disk module
 - Codex CLI path, resolved from `PATH` by default, and optional Spark visibility (hidden by default)
 - Claude Desktop usage-history path
+- Antigravity CLI path (`agy`), resolved from `PATH` by default
 
 ## Project structure
 
@@ -79,20 +82,21 @@ To add a module, extend `ModuleKey` and `StatusSnapshot`, add its collector to `
 
 - All metrics are collected locally; see [Privacy](#privacy).
 - Network speed needs two samples before it can calculate a rate, so the first reading displays “Sampling…”.
-- Codex usage is cached for one minute to avoid repeatedly starting the Codex app server.
-- Claude usage is read locally and shows source freshness because Claude's history file does not include reset timestamps.
+- Codex, Claude, and Gemini usage are cached for one minute to avoid repeated lookups.
+- Claude usage falls back to Claude Desktop's local history file if the Claude Code OAuth API is unavailable.
 - Individual collectors fail independently; one unavailable module does not prevent the rest of the dashboard from rendering.
 
 ## Privacy
 
-This extension makes no network requests of its own and sends no telemetry. Everything it shows is read from your Mac and stays there.
+This extension sends no telemetry and talks only to the official provider endpoints required by the AI quota modules you enable.
 
 What it reads, and how:
 
 - System, network, and battery metrics come from standard read-only macOS commands: `top`, `memory_pressure`, `sysctl`, `df`, `route`, `netstat`, and `pmset`.
 - Codex usage comes from the Codex CLI you already have signed in. The extension starts `codex app-server --stdio` locally and asks it for your rate-limit windows. Codex talks to OpenAI with its own credentials; this extension never reads, stores, or transmits those credentials.
-- Claude usage is read from Claude Desktop's local usage-history file (`~/Library/Application Support/Claude/plan-usage-history.json` by default). The file is opened read-only; no Claude account data leaves your machine.
-- The only thing written anywhere is Raycast's local storage, which holds the previous network counter sample and a one-minute cache of the last Codex response.
+- Claude usage reads Claude Code's OAuth credentials from the macOS Keychain to query `api.anthropic.com/api/oauth/usage` (refreshing expired tokens back to the Keychain), and falls back to Claude Desktop's local usage-history file (`~/Library/Application Support/Claude/plan-usage-history.json` by default).
+- Gemini usage comes from the Antigravity CLI (`agy`) you already have signed in. The extension runs `agy -p /usage --output-format json` locally and reads the Gemini quota windows; this extension never reads, stores, or transmits your Google credentials.
+- The only local extension state written is Raycast's local storage, which holds the previous network counter sample and one-minute caches of the latest Codex, Claude, and Gemini responses.
 
 Nothing is uploaded, and no analytics or crash reporting is bundled. Any module you turn off in settings is not collected at all.
 
